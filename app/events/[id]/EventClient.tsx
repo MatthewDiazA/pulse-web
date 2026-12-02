@@ -291,6 +291,13 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
     })
   }, [])
 
+  // Coming back from Stripe with the back button restores the page as it was left — reset the checkout state
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setBuyingTier(null) }
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [])
+
   // Hero canvas — only visible when there's no cover image or video
   useEffect(() => {
     const canvas = canvasRef.current
@@ -335,17 +342,20 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
   // right away; paid ones continue to Stripe with that email prefilled).
   const handleBuyTicket = async (tier: Tier, guest?: { buyerName: string; buyerEmail: string }) => {
     const qty = selectedQty[tier.id] || 1
-    const { data: { user } } = await createClient().auth.getUser()
+    // Who's signed in is already known from page load — no extra network trip before the tap responds
+    // (getSession only reads the stored login, for the rare tap before that check finishes)
+    const user = currentUser ?? (authReady ? null : (await createClient().auth.getSession()).data.session?.user ?? null)
     if (!user && !guest) { setGuestError(''); setGuestSheet(tier); return }
     setBuyingTier(tier.id)
     try {
       const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tierId: tier.id, eventId: event?.id, quantity: qty, ...(user ? { userId: user.id } : guest), ...(promo ? { promoCode: promo.code } : {}) }) })
       const data = await res.json()
-      if (data.url) window.location.href = data.url
-      else if (guest) setGuestError(data.error ?? 'Something went wrong')
+      // Stay in the "checkout" state while the browser leaves for Stripe, instead of snapping back
+      if (data.url) { window.location.href = data.url; return }
+      setBuyingTier(null)
+      if (guest) setGuestError(data.error ?? 'Something went wrong')
       else alert(data.error ?? 'Something went wrong')
-    } catch { alert('Failed to start checkout. Please try again.') }
-    finally { setBuyingTier(null) }
+    } catch { setBuyingTier(null); alert('Failed to start checkout. Please try again.') }
   }
 
   const isHostOrAdmin = isAdmin || currentUser?.id === event?.host_id || currentUser?.email === 'mad2288@columbia.edu'
@@ -575,6 +585,9 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
 
   return (
     <>
+      {/* Open the connection to Stripe while people browse, so checkout loads faster after the tap */}
+      <link rel="preconnect" href="https://checkout.stripe.com"/>
+      <link rel="dns-prefetch" href="https://js.stripe.com"/>
       <TouchBlot intensity={0.4} palette={[palette.accent, palette.accent2]} />
       <style>{`
         :root{--accent:${palette.accent};--accent-2:${palette.accent2};--ink:${palette.ink};--accent-rgb:${palette.rgb};}
@@ -619,7 +632,9 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
         .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
         .promo-paused{color:rgba(255,255,255,0.4);font-weight:500;}
         .promo-link{align-self:flex-start;background:none;border:none;padding:4px 0;font-size:14px;font-weight:500;color:rgba(255,255,255,0.6);font-family:'Syne',sans-serif;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,0.25);text-underline-offset:3px;}
-        .promo-link:hover{color:rgba(255,255,255,0.7);}
+        /* Promo stays quiet: small, muted, no underline — there if you have a code, easy to miss if you don't */
+        .promo-link{text-decoration:none;font-size:12px;letter-spacing:0.5px;color:rgba(255,255,255,0.32);}
+        .promo-link:hover{color:rgba(255,255,255,0.6);}
         .promo-form{display:flex;gap:8px;}
         .promo-form .promo-in{margin-bottom:0;}
         .promo-apply{padding:0 18px;border-radius:12px;border:none;background:#fff;color:#000;font-size:14px;font-weight:700;font-family:'Syne',sans-serif;cursor:pointer;}
@@ -739,7 +754,7 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
            Tapping sweeps it white edge to edge, then checkout opens */
         .mobile-buy{display:none;}
         @media(max-width:899px){
-          .mobile-buy{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:90;width:100%;align-items:center;justify-content:space-between;gap:14px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));background:rgba(0,0,0,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:none;border-top:0.5px solid rgba(255,255,255,0.16);border-radius:0;color:#fff;font-family:'Syne',sans-serif;text-align:left;cursor:pointer;isolation:isolate;overflow:hidden;-webkit-appearance:none;}
+          .mobile-buy{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:90;width:100%;align-items:center;justify-content:space-between;gap:14px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));background:#050505;border:none;border-top:0.5px solid rgba(255,255,255,0.16);border-radius:0;color:#fff;font-family:'Syne',sans-serif;text-align:left;cursor:pointer;isolation:isolate;overflow:hidden;-webkit-appearance:none;}
           .mobile-buy::before{content:'';position:absolute;inset:0;z-index:-1;background:#fff;transform:scaleX(0);transform-origin:left;transition:transform 0.45s cubic-bezier(.7,0,.2,1);}
           .mobile-buy:active::before,.mobile-buy.is-buying::before{transform:scaleX(1);}
           .mobile-buy-k{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:rgba(255,255,255,0.5);margin-bottom:3px;transition:color 0.2s 0.15s;}

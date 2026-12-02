@@ -76,6 +76,8 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
   const tapCount = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rafRef = useRef<number>(0)
+  // Whether the draw loop is going — it only runs while a glow is on screen
+  const running = useRef(false)
 
   useEffect(() => { stopsRef.current = toStops(palette) }, [palette])
 
@@ -138,8 +140,24 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
       ctx.fill()
     }
 
+    // Nothing on screen: stop drawing and hide the canvas, so a full-screen blended layer
+    // isn't costing the phone anything while people scroll
+    if (blots.current.size === 0) {
+      running.current = false
+      canvas.style.visibility = 'hidden'
+      return
+    }
     rafRef.current = requestAnimationFrame(draw)
   }, [intensity])
+
+  const wake = useCallback(() => {
+    if (running.current) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    running.current = true
+    canvas.style.visibility = 'visible'
+    rafRef.current = requestAnimationFrame(draw)
+  }, [draw])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -147,8 +165,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
     const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight }
     resize()
     window.addEventListener('resize', resize)
-    rafRef.current = requestAnimationFrame(draw)
-    return () => { window.removeEventListener('resize', resize); cancelAnimationFrame(rafRef.current) }
+    return () => { window.removeEventListener('resize', resize); cancelAnimationFrame(rafRef.current); running.current = false }
   }, [draw])
 
   const startBlot = useCallback((pointerId: number, x: number, y: number) => {
@@ -156,6 +173,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
     pointerToBlot.current.set(pointerId, id)
     const blot: Blot = { id, x, y, born: Date.now(), offset: tapCount.current++, phase: 'expanding' }
     blots.current.set(id, blot)
+    wake()
     haptic(8)
 
     const expandTimer = setTimeout(() => {
@@ -163,7 +181,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
       if (b && b.phase === 'expanding') b.phase = 'holding'
     }, 500)
     expandTimers.current.set(id, expandTimer)
-  }, [])
+  }, [wake])
 
   const endBlot = useCallback((pointerId: number) => {
     const id = pointerToBlot.current.get(pointerId)
@@ -204,7 +222,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      style={{ position:'fixed', inset:0, width:'100vw', height:'100vh', pointerEvents:'none', zIndex:10, mixBlendMode:'screen' }}
+      style={{ position:'fixed', inset:0, width:'100vw', height:'100vh', pointerEvents:'none', zIndex:10, mixBlendMode:'screen', visibility:'hidden' }}
     />
   )
 }

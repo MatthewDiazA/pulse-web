@@ -35,39 +35,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `You can buy up to ${MAX_TICKETS_PER_USER_PER_EVENT} tickets at once.` }, { status: 400 })
     }
 
-    // Rate limit: max tickets per user per event (account holders)
-    if (userId) {
-      const { count } = await supabase
-        .from('tickets')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', userId)
-        .eq('event_id', eventId)
+    // All the lookups at once instead of one after another — this is the wait between tapping
+    // Tickets and landing on Stripe. Tier, event and promo come from the DB (never trust the client).
+    const [countRes, tierRes, eventRes, promoRes] = await Promise.all([
+      userId
+        ? supabase.from('tickets').select('*', { count: 'exact', head: true }).eq('user_id', userId).eq('event_id', eventId)
+        : Promise.resolve(null),
+      supabase.from('ticket_tiers').select('id, name, price, quantity, quantity_sold').eq('id', tierId).single(),
+      supabase.from('events').select('id, title').eq('id', eventId).single(),
+      body.promoCode ? findUsablePromo(eventId, body.promoCode) : Promise.resolve(null),
+    ])
 
-      if ((count ?? 0) + quantity > MAX_TICKETS_PER_USER_PER_EVENT) {
+    // Rate limit: max tickets per user per event (account holders)
+    if (countRes) {
+      const count = countRes.count ?? 0
+      if (count + quantity > MAX_TICKETS_PER_USER_PER_EVENT) {
         return NextResponse.json({
-          error: `Limit ${MAX_TICKETS_PER_USER_PER_EVENT} tickets per event. You already have ${count ?? 0}.`,
+          error: `Limit ${MAX_TICKETS_PER_USER_PER_EVENT} tickets per event. You already have ${count}.`,
         }, { status: 400 })
       }
     }
 
-    // Fetch tier and event from DB (never trust client)
-    const { data: tier, error: tierErr } = await supabase
-      .from('ticket_tiers')
-      .select('id, name, price, quantity, quantity_sold')
-      .eq('id', tierId)
-      .single()
-
+    const { data: tier, error: tierErr } = tierRes
     if (tierErr || !tier) {
       console.error('Tier lookup failed:', tierErr)
       return NextResponse.json({ error: 'Ticket tier not found' }, { status: 404 })
     }
 
-    const { data: event, error: eventErr } = await supabase
-      .from('events')
-      .select('id, title')
-      .eq('id', eventId)
-      .single()
-
+    const { data: event, error: eventErr } = eventRes
     if (eventErr || !event) {
       console.error('Event lookup failed:', eventErr)
       return NextResponse.json({ error: 'Event not found' }, { status: 404 })
@@ -83,10 +78,9 @@ export async function POST(request: Request) {
 
     // Promo code: validated and applied here, never trusted from the client
     let promo: Promo | null = null
-    if (body.promoCode) {
-      const found = await findUsablePromo(eventId, body.promoCode)
-      if ('error' in found) return NextResponse.json({ error: found.error }, { status: 400 })
-      promo = found.promo
+    if (promoRes) {
+      if ('error' in promoRes) return NextResponse.json({ error: promoRes.error }, { status: 400 })
+      promo = promoRes.promo
     }
     const unitPrice = applyPromo(basePrice, promo)
     const discountEach = Math.round((basePrice - unitPrice) * 100) / 100
