@@ -225,7 +225,7 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
   // The one checkout button: solid white, shows the total for the picked ticket and quantity
   const BuyButton = ({ tier, qty, isBuying, onClick }: { tier: Tier; qty: number; isBuying: boolean; onClick: () => void }) => {
     const price = discounted(safePrice(tier.price), promo)
-    const label = isBuying ? 'Processing…' : price === 0 ? `Get ${qty > 1 ? `${qty} tickets` : 'ticket'} · Free` : `Get ${qty > 1 ? `${qty} tickets` : 'ticket'} · ${money(price * qty)}`
+    const label = isBuying ? 'Processing…' : price === 0 ? `${qty > 1 ? `${qty} tickets` : 'Tickets'} · Free` : `${qty > 1 ? `${qty} tickets` : 'Tickets'} · ${money(price * qty)}`
     return (
       <button className="buy-btn" disabled={isBuying} onClick={onClick}>
         {label}
@@ -981,7 +981,7 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
             <div className="mobile-buy-price">{selUnit === 0 ? 'Free' : money(selUnit * selQty)}</div>
           </div>
           <button className="mobile-buy-btn" disabled={buyingTier === selectedTier.id} onClick={() => handleBuyTicket(selectedTier)}>
-            {buyingTier === selectedTier.id ? 'Processing…' : 'Get tickets'}
+            {buyingTier === selectedTier.id ? 'Processing…' : 'Tickets'}
           </button>
         </div>
       )}
