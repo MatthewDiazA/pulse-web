@@ -12,6 +12,17 @@ const COLORS = {
 
 type LineupAct = { name: string; role: string; time: string }
 
+// An end time at or before the start time ("10pm → 2am") means the show runs past midnight
+const endsNextDay = (start: string, end: string) => !!start && !!end && end <= start
+const nextDate = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+const endsAtFor = (date: string, start: string, end: string): string | null =>
+  date && end ? `${endsNextDay(start, end) ? nextDate(date) : date}T${end}:00` : null
+// "02:00" -> "2am", "23:30" -> "11:30pm"
+const prettyTime = (t: string) => {
+  const [h, m] = t.split(':').map(Number)
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h >= 12 ? 'pm' : 'am'}`
+}
+
 // ── Video Upload Component ───────────────────────────────────────────────────
 function VideoUpload({
   eventId,
@@ -239,7 +250,7 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
   const [newFlyerPreview, setNewFlyerPreview] = useState<string | null>(null)
   const [form, setForm] = useState({
     title: '', titleCaps: false, category: 'nightlife', description: '', tagline: '',
-    date: '', doorsTime: '', showTime: '',
+    date: '', showTime: '', endTime: '',
     venueName: '', address: '', city: '', state: '',
     is21Plus: false, dressCode: '',
     tiers: [{ id: '', name: '', price: '', quantity: '' }],
@@ -273,8 +284,10 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
 
       if (!event) { router.push('/host'); return }
 
-      const startsAt = event.starts_at ? new Date(event.starts_at) : null
-      const doorsAt = event.doors_at ? new Date(event.doors_at) : null
+      // Times are stored as the venue's wall-clock time in UTC (the event page reads them in UTC too),
+      // so read them back in UTC — not the phone's timezone, which would shift the time on every save
+      const startsIso = event.starts_at ? new Date(event.starts_at).toISOString() : ''
+      const endsIso = event.ends_at ? new Date(event.ends_at).toISOString() : ''
 
       let parsedLineup: LineupAct[] = [{ name: '', role: '', time: '' }]
       if (event.lineup) {
@@ -299,9 +312,9 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
         category: event.category ?? 'nightlife',
         description: event.description ?? '',
         tagline: event.tagline ?? '',
-        date: startsAt ? startsAt.toISOString().slice(0, 10) : '',
-        showTime: startsAt ? startsAt.toTimeString().slice(0, 5) : '',
-        doorsTime: doorsAt ? doorsAt.toTimeString().slice(0, 5) : '',
+        date: startsIso.slice(0, 10),
+        showTime: startsIso.slice(11, 16),
+        endTime: endsIso.slice(11, 16),
         venueName: event.venue_name ?? '',
         address: event.address ?? '',
         city: event.city ?? '',
@@ -411,7 +424,8 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
         is_21_plus: form.is21Plus,
         dress_code: form.dressCode,
         starts_at: form.date && form.showTime ? `${form.date}T${form.showTime}:00` : undefined,
-        doors_at: form.date && form.doorsTime ? `${form.date}T${form.doorsTime}:00` : null,
+        doors_at: null,
+        ends_at: endsAtFor(form.date, form.showTime, form.endTime),
         lineup: lineupClean.length > 0 ? JSON.stringify(lineupClean) : null,
         instagram_handle: normalizeIgHandle(form.instagramHandle),
         tiktok_url: cleanUrl(form.tiktokUrl),
@@ -603,14 +617,17 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
                 <input className="input" type="date" value={form.date} onChange={e => update('date', e.target.value)}/>
               </div>
               <div className="field">
-                <label className="label">Doors open</label>
-                <input className="input" type="time" value={form.doorsTime} onChange={e => update('doorsTime', e.target.value)}/>
-              </div>
-              <div className="field">
-                <label className="label">Show starts</label>
+                <label className="label">Starts</label>
                 <input className="input" type="time" value={form.showTime} onChange={e => update('showTime', e.target.value)}/>
               </div>
+              <div className="field">
+                <label className="label">Ends</label>
+                <input className="input" type="time" value={form.endTime} onChange={e => update('endTime', e.target.value)}/>
+              </div>
             </div>
+            {endsNextDay(form.showTime, form.endTime) && (
+              <div className="powers">Ends {prettyTime(form.endTime)} the next morning</div>
+            )}
           </div>
         )}
 

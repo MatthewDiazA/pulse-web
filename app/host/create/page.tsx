@@ -13,8 +13,8 @@ type FormData = {
   description: string
   tagline: string
   date: string
-  doorsTime: string
   showTime: string
+  endTime: string
   venueName: string
   address: string
   city: string
@@ -28,6 +28,17 @@ type FormData = {
   tiktokUrl: string
   spotifyUrl: string
   feedVideoUrl: string
+}
+
+// An end time at or before the start time ("10pm → 2am") means the show runs past midnight
+const endsNextDay = (start: string, end: string) => !!start && !!end && end <= start
+const nextDate = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+const endsAtFor = (date: string, start: string, end: string): string | null =>
+  date && end ? `${endsNextDay(start, end) ? nextDate(date) : date}T${end}:00` : null
+// "02:00" -> "2am", "23:30" -> "11:30pm"
+const prettyTime = (t: string) => {
+  const [h, m] = t.split(':').map(Number)
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h >= 12 ? 'pm' : 'am'}`
 }
 
 const COLORS = {
@@ -51,8 +62,8 @@ export default function CreateEvent() {
     description: '',
     tagline: '',
     date: '',
-    doorsTime: '',
     showTime: '',
+    endTime: '',
     venueName: '',
     address: '',
     city: '',
@@ -205,7 +216,7 @@ export default function CreateEvent() {
             form.date && form.showTime
               ? `${form.date}T${form.showTime}:00`
               : new Date().toISOString(),
-          doors_at: form.date && form.doorsTime ? `${form.date}T${form.doorsTime}:00` : null,
+          ends_at: endsAtFor(form.date, form.showTime, form.endTime),
           // Lineup fix — was previously collected but never saved
           lineup: lineupClean.length > 0 ? JSON.stringify(lineupClean) : null,
           // Social fields — power Vibe / Energy / Sound and the feed
@@ -417,16 +428,7 @@ export default function CreateEvent() {
                   />
                 </div>
                 <div className="field">
-                  <label className="label">Doors open</label>
-                  <input
-                    className="input"
-                    type="time"
-                    value={form.doorsTime}
-                    onChange={e => update('doorsTime', e.target.value)}
-                  />
-                </div>
-                <div className="field">
-                  <label className="label">Show starts</label>
+                  <label className="label">Starts</label>
                   <input
                     className="input"
                     type="time"
@@ -434,7 +436,19 @@ export default function CreateEvent() {
                     onChange={e => update('showTime', e.target.value)}
                   />
                 </div>
+                <div className="field">
+                  <label className="label">Ends</label>
+                  <input
+                    className="input"
+                    type="time"
+                    value={form.endTime}
+                    onChange={e => update('endTime', e.target.value)}
+                  />
+                </div>
               </div>
+              {endsNextDay(form.showTime, form.endTime) && (
+                <div className="powers">Ends {prettyTime(form.endTime)} the next morning</div>
+              )}
             </div>
             <div className="section">
               <div className="section-title">Cover image</div>

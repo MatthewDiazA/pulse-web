@@ -526,7 +526,9 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
   const rel = onClient ? relativeDay(event.starts_at) : null
   // One line each for when and where, right under the title — every fact appears once on the page
   const monthDay = event.starts_at ? new Date(event.starts_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : null
-  const whenLine = [rel && monthDay ? `${rel}, ${monthDay}` : date, time].filter(Boolean).join(' · ')
+  const endTime = shortTime(event.ends_at)
+  const timeRange = time && endTime ? `${time} – ${endTime}` : time
+  const whenLine = [rel && monthDay ? `${rel}, ${monthDay}` : date, timeRange].filter(Boolean).join(' · ')
     + (doorsTime && doorsTime !== time ? ` · doors ${doorsTime}` : '')
   const whereLine = [event.venue_name, event.city].map(x => x?.trim()).filter(Boolean).join(', ')
 
