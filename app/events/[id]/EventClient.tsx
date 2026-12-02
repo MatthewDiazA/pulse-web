@@ -581,7 +581,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
   // What the checkout button and sticky bar sell: the picked ticket type, else the cheapest on sale
   const selectedTier = sortedTiers.find((t, i) => t.id === pickedTierId && remainingOf(t) > 0 && !lockInfoFor(t, i).locked) ?? buyableTier
   const selQty = selectedTier ? Math.min(selectedQty[selectedTier.id] || 1, Math.max(1, Math.min(remainingOf(selectedTier), 10))) : 1
-  const selUnit = selectedTier ? discounted(safePrice(selectedTier.price), promo) : 0
 
   return (
     <>
@@ -657,7 +656,7 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
         .gm-remove:disabled{opacity:0.4;cursor:default;}
         .gm-empty{font-size:13px;color:rgba(255,255,255,0.3);padding:10px 0;}
 
-        .page{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:20px 20px 150px;display:grid;grid-template-columns:minmax(0,1fr);gap:26px;}
+        .page{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:20px 20px 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:26px;}
         @media(min-width:900px){
           .page{grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:56px;padding:48px 32px 120px;align-items:start;}
           .poster-col{position:sticky;top:88px;}
@@ -750,23 +749,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
         @media(hover:hover){ .buy-btn:hover::before{transform:scaleX(1);} .buy-btn:hover{color:#000;border-color:#fff;} }
         .buy-btn:disabled{cursor:wait;}
 
-        /* Mobile: the whole bottom bar is the button — price left, TICKETS → right.
-           Tapping sweeps it white edge to edge, then checkout opens */
-        .mobile-buy{display:none;}
-        @media(max-width:899px){
-          .mobile-buy{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:90;width:100%;align-items:center;justify-content:space-between;gap:14px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));background:#050505;border:none;border-top:0.5px solid rgba(255,255,255,0.16);border-radius:0;color:#fff;font-family:'Syne',sans-serif;text-align:left;cursor:pointer;isolation:isolate;overflow:hidden;-webkit-appearance:none;}
-          .mobile-buy::before{content:'';position:absolute;inset:0;z-index:-1;background:#fff;transform:scaleX(0);transform-origin:left;transition:transform 0.45s cubic-bezier(.7,0,.2,1);}
-          .mobile-buy:active::before,.mobile-buy.is-buying::before{transform:scaleX(1);}
-          .mobile-buy-k{font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:rgba(255,255,255,0.5);margin-bottom:3px;transition:color 0.2s 0.15s;}
-          .mobile-buy-price{font-family:'Barlow Condensed',sans-serif;font-size:28px;font-weight:900;color:#fff;line-height:1;transition:color 0.2s 0.15s;}
-          .mobile-buy-cta{display:inline-flex;align-items:center;gap:12px;font-size:13px;font-weight:600;letter-spacing:3px;text-transform:uppercase;color:#fff;transition:color 0.2s 0.15s;flex-shrink:0;}
-          .mobile-buy-arrow{display:inline-block;font-size:16px;letter-spacing:0;transition:transform 0.3s ease;}
-          .mobile-buy:active .mobile-buy-k,.mobile-buy.is-buying .mobile-buy-k{color:rgba(0,0,0,0.55);}
-          .mobile-buy:active .mobile-buy-price,.mobile-buy:active .mobile-buy-cta,.mobile-buy.is-buying .mobile-buy-price,.mobile-buy.is-buying .mobile-buy-cta{color:#000;}
-          .mobile-buy.is-buying .mobile-buy-arrow{animation:buyNudge 0.9s ease-in-out infinite;}
-          .mobile-buy:disabled{cursor:wait;}
-          @keyframes buyNudge{0%,100%{transform:translateX(0)}50%{transform:translateX(5px)}}
-        }
       `}</style>
 
       <nav>
@@ -997,24 +979,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
 
         </div>
       </main>
-
-      {selectedTier && (
-        // Sticky bar buys directly — no scroll-to-tickets detour
-        <button
-          className={`mobile-buy ${buyingTier === selectedTier.id ? 'is-buying' : ''}`}
-          disabled={buyingTier === selectedTier.id}
-          onClick={() => handleBuyTicket(selectedTier)}
-        >
-          <span>
-            <span className="mobile-buy-k" style={{display: 'block'}}>{selectedTier.name.trim()}{selQty > 1 ? ` · ${selQty} tickets` : ''}</span>
-            <span className="mobile-buy-price" style={{display: 'block'}}>{selUnit === 0 ? 'Free' : money(selUnit * selQty)}</span>
-          </span>
-          <span className="mobile-buy-cta">
-            {buyingTier === selectedTier.id ? 'Checkout' : 'Tickets'}
-            <span className="mobile-buy-arrow" aria-hidden="true">→</span>
-          </span>
-        </button>
-      )}
 
       {guestSheet && (
         <div className="gl-backdrop" onClick={() => setGuestSheet(null)}>
