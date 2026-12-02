@@ -233,8 +233,12 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [deletedTierIds, setDeletedTierIds] = useState<string[]>([])
+  // Flyer: the one already on the event, plus a replacement picked here (uploaded on save)
+  const [currentFlyerUrl, setCurrentFlyerUrl] = useState<string | null>(null)
+  const [newFlyer, setNewFlyer] = useState<File | null>(null)
+  const [newFlyerPreview, setNewFlyerPreview] = useState<string | null>(null)
   const [form, setForm] = useState({
-    title: '', category: 'nightlife', description: '', tagline: '',
+    title: '', titleCaps: false, category: 'nightlife', description: '', tagline: '',
     date: '', doorsTime: '', showTime: '',
     venueName: '', address: '', city: '', state: '',
     is21Plus: false, dressCode: '',
@@ -288,8 +292,10 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
         .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
         .replace(/^@/, '')
 
+      setCurrentFlyerUrl(event.cover_image_url ?? null)
       setForm({
         title: event.title ?? '',
+        titleCaps: event.title_caps ?? false,
         category: event.category ?? 'nightlife',
         description: event.description ?? '',
         tagline: event.tagline ?? '',
@@ -358,9 +364,32 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
     return v
   }
 
+  const pickFlyer = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) { alert('File must be an image'); return }
+    if (file.size > 10 * 1024 * 1024) { alert('Image must be under 10MB'); return }
+    setNewFlyer(file)
+    const reader = new FileReader()
+    reader.onload = () => setNewFlyerPreview(reader.result as string)
+    reader.readAsDataURL(file)
+  }
+
   const handleSave = async () => {
     setSaving(true)
     const supabase = createClient()
+
+    // Upload the replacement flyer first; keep the old one if none was picked
+    let coverImageUrl = currentFlyerUrl
+    if (newFlyer) {
+      const fileName = `${Date.now()}-${newFlyer.name.replace(/[^a-zA-Z0-9.]/g, '_')}`
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('event-covers')
+        .upload(fileName, newFlyer, { cacheControl: '3600', upsert: false })
+      if (uploadError) { alert('Failed to upload flyer: ' + uploadError.message); setSaving(false); return }
+      coverImageUrl = supabase.storage.from('event-covers').getPublicUrl(uploadData.path).data.publicUrl
+    }
 
     const lineupClean = form.lineup
       .filter(a => a.name.trim())
@@ -370,6 +399,8 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
       .from('events')
       .update({
         title: form.title,
+        title_caps: form.titleCaps,
+        cover_image_url: coverImageUrl,
         description: form.description,
         tagline: form.tagline.trim() || null,
         category: form.category,
@@ -486,6 +517,10 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
         .save-btn:active:not(:disabled) { transform:scale(0.98); }
         .next-btn { flex:1; background:${COLORS.primary}; color:#000; border:none; border-radius:100px; padding:14px; font-size:15px; font-weight:700; font-family:'Syne',sans-serif; cursor:pointer; box-shadow:0 0 20px rgba(255,170,51,0.3); transition:all 0.15s; display:inline-flex; align-items:center; justify-content:center; gap:6px; }
         .next-btn:active { transform:scale(0.98); opacity:0.9; }
+        .flyer-box { display:flex; flex-direction:column; align-items:center; gap:10px; border:0.5px dashed rgba(255,255,255,0.2); border-radius:12px; padding:16px; cursor:pointer; transition:border-color 0.15s; }
+        .flyer-box:hover { border-color:rgba(255,170,51,0.4); }
+        .flyer-img { max-width:100%; max-height:260px; border-radius:8px; object-fit:contain; }
+        .flyer-cta { font-size:13px; color:#aaa; font-weight:500; text-align:center; }
         .delete-btn { width:100%; background:transparent; border:0.5px solid rgba(255,80,80,0.2); color:#ff6666; font-size:13px; font-family:'Syne',sans-serif; padding:12px; border-radius:10px; cursor:pointer; margin-top:20px; transition:all 0.15s; }
         .delete-btn:hover { background:rgba(255,80,80,0.08); border-color:rgba(255,80,80,0.4); }
       `}</style>
@@ -518,6 +553,31 @@ export default function EditEvent({ params }: { params: Promise<{ id: string }> 
             <div className="field">
               <label className="label">Event name</label>
               <input className="input" placeholder="Event name" value={form.title} onChange={e => update('title', e.target.value)}/>
+            </div>
+            <div className="toggle-row" onClick={() => update('titleCaps', !form.titleCaps)}>
+              <div>
+                <div className="toggle-label">Name in all caps</div>
+                <div className="toggle-sub">On the main page: {(form.titleCaps ? form.title.toUpperCase() : form.title.toLowerCase()) || 'event name'}</div>
+              </div>
+              <div className={`toggle ${form.titleCaps ? 'on' : 'off'}`}/>
+            </div>
+            <div className="field">
+              <label className="label">Flyer</label>
+              <label className="flyer-box">
+                <input type="file" accept="image/*" onChange={pickFlyer} style={{display: 'none'}}/>
+                {(newFlyerPreview || currentFlyerUrl)
+                  ? <img src={newFlyerPreview ?? currentFlyerUrl ?? ''} alt="Flyer" className="flyer-img"/>
+                  : <i className="ti ti-photo" style={{fontSize: '22px', color: '#665'}} aria-hidden="true"/>}
+                <span className="flyer-cta">
+                  {newFlyer ? 'New flyer picked · saves when you hit Save changes' : currentFlyerUrl ? 'Tap to replace flyer' : 'Tap to upload flyer'}
+                </span>
+              </label>
+              {newFlyer && (
+                <button type="button" className="remove-btn" style={{marginTop: '8px'}} onClick={() => { setNewFlyer(null); setNewFlyerPreview(null) }}>
+                  <i className="ti ti-arrow-back-up" style={{fontSize: '12px'}} aria-hidden="true"/>
+                  Keep the current flyer
+                </button>
+              )}
             </div>
             <div className="field">
               <label className="label">Tagline (optional)</label>

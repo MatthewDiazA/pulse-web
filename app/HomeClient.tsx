@@ -11,6 +11,7 @@ type Tier = { id: string; price: number; quantity: number; quantity_sold: number
 export type HomeEvent = {
   id: string
   title: string
+  title_caps: boolean | null
   category: 'nightlife' | 'concert' | 'festival' | 'other'
   starts_at: string | null
   venue_name: string | null
@@ -211,8 +212,8 @@ function EventCard({ event, index, tilt, past, onOpen }: {
           <span className="caption-date">{date}</span>
           <span className="caption-price">{past ? '' : price}</span>
         </div>
-        <div className="caption-title">{event.title.toLowerCase()}</div>
-        <div className="caption-venue">{(event.venue_name ?? event.city ?? 'tba').toLowerCase()}</div>
+        <div className="caption-title">{event.title_caps ? event.title.toUpperCase() : event.title.toLowerCase()}</div>
+        <div className="caption-venue">{([event.venue_name, event.city].map(x => x?.trim()).filter(Boolean).join(' · ') || 'tba').toLowerCase()}</div>
       </div>
     </article>
   )
@@ -241,7 +242,11 @@ export default function HomeClient({ initialEvents }: { initialEvents: HomeEvent
   }, [])
 
   const cutoff = Date.now() - GRACE_MS
-  const upcomingCount = events.filter(e => isUpcoming(e, cutoff)).length
+  const upcoming = events.filter(e => isUpcoming(e, cutoff))
+  const upcomingCount = upcoming.length
+  // Header city comes from the upcoming shows (soonest first), so editing an event's city updates it
+  const cities = Array.from(new Set(upcoming.map(e => e.city?.trim().toLowerCase()).filter((c): c is string => !!c)))
+  const cityLabel = cities.length ? cities.join(' / ') : 'houston'
 
   return (
     <>
@@ -330,7 +335,7 @@ export default function HomeClient({ initialEvents }: { initialEvents: HomeEvent
 
         <section aria-label="Events">
           <div className="section-label">
-            houston — <b>{upcomingCount === 0 ? 'no dates announced' : `${upcomingCount} upcoming`}</b>
+            {cityLabel} — <b>{upcomingCount === 0 ? 'no dates announced' : `${upcomingCount} upcoming`}</b>
           </div>
 
           <div className="cards-wrap">

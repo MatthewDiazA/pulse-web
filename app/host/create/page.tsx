@@ -8,6 +8,7 @@ type Tier = { name: string; price: string; quantity: string }
 type LineupAct = { name: string; role: string; time: string }
 type FormData = {
   title: string
+  titleCaps: boolean
   category: 'nightlife' | 'concert' | 'festival' | 'other'
   description: string
   tagline: string
@@ -45,6 +46,7 @@ export default function CreateEvent() {
   const [imagePreview, setImagePreview] = useState<string | null>(null)
   const [form, setForm] = useState<FormData>({
     title: '',
+    titleCaps: false,
     category: 'nightlife',
     description: '',
     tagline: '',
@@ -186,6 +188,7 @@ export default function CreateEvent() {
         .insert({
           host_id: user.id,
           title: form.title,
+          title_caps: form.titleCaps,
           slug,
           description: form.description,
           tagline: form.tagline.trim() || null,
@@ -360,6 +363,13 @@ export default function CreateEvent() {
                   value={form.title}
                   onChange={e => update('title', e.target.value)}
                 />
+              </div>
+              <div className="toggle-row" onClick={() => update('titleCaps', !form.titleCaps)}>
+                <div>
+                  <div className="toggle-label">Name in all caps</div>
+                  <div className="toggle-sub">On the main page: {(form.titleCaps ? form.title.toUpperCase() : form.title.toLowerCase()) || 'event name'}</div>
+                </div>
+                <div className={`toggle ${form.titleCaps ? 'on' : 'off'}`} />
               </div>
               <div className="field">
                 <label className="label">Tagline (optional)</label>
