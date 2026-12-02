@@ -1,46 +1,40 @@
 'use client'
 import { useEffect, useRef, useCallback } from 'react'
 
-// Time-of-day color palette — changes based on actual hour
-function getTimeColors(): { ms: number; color: string }[] {
-  const h = new Date().getHours()
-  if (h >= 0 && h < 6) {
-    // Deep night — violet to magenta
-    return [
-      { ms: 0,    color: '#7b2fff' },
-      { ms: 400,  color: '#c01a6f' },
-      { ms: 900,  color: '#e8001d' },
-      { ms: 1500, color: '#ff6600' },
-      { ms: 2500, color: '#ffaa33' },
-    ]
-  } else if (h >= 6 && h < 12) {
-    // Morning — amber to gold
-    return [
-      { ms: 0,    color: '#ffaa33' },
-      { ms: 400,  color: '#ffc850' },
-      { ms: 900,  color: '#ff8c00' },
-      { ms: 1500, color: '#ff6600' },
-      { ms: 2500, color: '#e8001d' },
-    ]
-  } else if (h >= 12 && h < 18) {
-    // Afternoon — orange to red
-    return [
-      { ms: 0,    color: '#ff6600' },
-      { ms: 400,  color: '#ff4400' },
-      { ms: 900,  color: '#e8001d' },
-      { ms: 1500, color: '#c01a6f' },
-      { ms: 2500, color: '#7b2fff' },
-    ]
-  } else {
-    // Evening / night — the classic rave palette
-    return [
-      { ms: 0,    color: '#ffaa33' },
-      { ms: 400,  color: '#ff6600' },
-      { ms: 900,  color: '#e8001d' },
-      { ms: 1500, color: '#c01a6f' },
-      { ms: 2500, color: '#7b2fff' },
-    ]
-  }
+// Default color loop: brand amber → orange → red → magenta → violet → electric blue, then back the
+// same way. Going back (instead of wrapping) means blue never jumps straight to amber through a muddy grey.
+const LOOP = ['#ffaa33', '#ff5a1f', '#ff1a4b', '#d4148c', '#7b2fff', '#3d5afe']
+// Time to blend from one color to the next. Fast enough that even a quick tap — which then fades
+// for ~1.2s — visibly travels through several colors instead of looking like a single orange.
+const STEP_MS = 220
+
+type RGB = [number, number, number]
+
+function hexToRgb(hex: string): RGB {
+  const h = hex.replace('#', '')
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+}
+
+function rgba([r, g, b]: RGB, alpha: number): string {
+  return `rgba(${r},${g},${b},${Math.max(0, alpha).toFixed(3)})`
+}
+
+// The color `ms` into a blot's life, starting `offset` steps into the loop, blended smoothly
+function colorAt(stops: RGB[], offset: number, ms: number): RGB {
+  const n = stops.length
+  if (n === 1) return stops[0]
+  const period = 2 * (n - 1)
+  const pos = (offset + ms / STEP_MS) % period
+  const i = Math.floor(pos)
+  const f = pos - i
+  const at = (k: number) => stops[k < n ? k : period - k]
+  const a = at(i)
+  const b = at((i + 1) % period)
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * f),
+    Math.round(a[1] + (b[1] - a[1]) * f),
+    Math.round(a[2] + (b[2] - a[2]) * f),
+  ]
 }
 
 function getMaxSize(intensity: number) {
@@ -52,9 +46,8 @@ type Blot = {
   id: number
   x: number
   y: number
-  color: string
   born: number
-  colorIdx: number
+  offset: number
   phase: 'expanding' | 'holding' | 'fading'
   _fadeStart?: number
 }
@@ -65,33 +58,26 @@ function haptic(pattern: number | number[]) {
   } catch {}
 }
 
-function hexToRgba(hex: string, alpha: number): string {
-  const h = hex.replace('#', '')
-  const r = parseInt(h.slice(0, 2), 16)
-  const g = parseInt(h.slice(2, 4), 16)
-  const b = parseInt(h.slice(4, 6), 16)
-  return `rgba(${r},${g},${b},${alpha.toFixed(3)})`
-}
-
 interface TouchBlotProps {
   intensity?: number
-  // Optional override for the time-of-day palette (e.g. an event's flyer colors), first color first
+  // Optional override for the default loop (e.g. an event's flyer colors), first color first
   palette?: string[]
 }
 
-const PALETTE_STEPS = [0, 400, 900, 1500, 2500]
+const toStops = (palette?: string[]): RGB[] => (palette?.length ? palette : LOOP).map(hexToRgb)
 
 export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) {
-  const HOLD_COLORS = palette?.length
-    ? PALETTE_STEPS.map((ms, i) => ({ ms, color: palette[i % palette.length] }))
-    : getTimeColors()
+  const stopsRef = useRef<RGB[]>(toStops(palette))
   const blots = useRef<Map<number, Blot>>(new Map())
-  const holdTimers = useRef<Map<number, ReturnType<typeof setInterval>>>(new Map())
   const pointerToBlot = useRef<Map<number, number>>(new Map())
   const expandTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
   const counter = useRef(0)
+  // Each tap starts one color further along the loop: the first is the brand orange, the next ones differ
+  const tapCount = useRef(0)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rafRef = useRef<number>(0)
+
+  useEffect(() => { stopsRef.current = toStops(palette) }, [palette])
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current
@@ -105,6 +91,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
     const EXPAND = 500
     const FADE = 1200
     const alphaScale = 0.4 + 0.6 * intensity
+    const stops = stopsRef.current
 
     for (const [id, blot] of blots.current) {
       const age = now - blot.born
@@ -126,11 +113,14 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
         if (alpha <= 0) { blots.current.delete(id); continue }
       }
 
+      // Keeps cycling the whole time it's on screen — while held and while fading
+      const color = colorAt(stops, blot.offset, age)
+
       const grad = ctx.createRadialGradient(blot.x, blot.y, 0, blot.x, blot.y, size)
-      grad.addColorStop(0,   hexToRgba(blot.color, alpha * 0.9))
-      grad.addColorStop(0.3, hexToRgba(blot.color, alpha * 0.55))
-      grad.addColorStop(0.7, hexToRgba(blot.color, alpha * 0.18))
-      grad.addColorStop(1,   hexToRgba(blot.color, 0))
+      grad.addColorStop(0,   rgba(color, alpha * 0.9))
+      grad.addColorStop(0.3, rgba(color, alpha * 0.55))
+      grad.addColorStop(0.7, rgba(color, alpha * 0.18))
+      grad.addColorStop(1,   rgba(color, 0))
 
       ctx.globalCompositeOperation = 'screen'
       ctx.beginPath()
@@ -140,8 +130,8 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
 
       const coreSize = size * (window.innerWidth <= 768 ? 0.12 : 0.18)
       const core = ctx.createRadialGradient(blot.x, blot.y, 0, blot.x, blot.y, coreSize)
-      core.addColorStop(0, hexToRgba('#ffffff', alpha * 0.55 * intensity))
-      core.addColorStop(1, hexToRgba(blot.color, 0))
+      core.addColorStop(0, rgba([255, 255, 255], alpha * 0.55 * intensity))
+      core.addColorStop(1, rgba(color, 0))
       ctx.beginPath()
       ctx.arc(blot.x, blot.y, coreSize, 0, Math.PI * 2)
       ctx.fillStyle = core
@@ -164,7 +154,7 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
   const startBlot = useCallback((pointerId: number, x: number, y: number) => {
     const id = ++counter.current
     pointerToBlot.current.set(pointerId, id)
-    const blot: Blot = { id, x, y, color: HOLD_COLORS[0].color, born: Date.now(), colorIdx: 0, phase: 'expanding' }
+    const blot: Blot = { id, x, y, born: Date.now(), offset: tapCount.current++, phase: 'expanding' }
     blots.current.set(id, blot)
     haptic(8)
 
@@ -173,28 +163,12 @@ export default function TouchBlot({ intensity = 1.0, palette }: TouchBlotProps) 
       if (b && b.phase === 'expanding') b.phase = 'holding'
     }, 500)
     expandTimers.current.set(id, expandTimer)
-
-    let colorIdx = 0
-    const colorTimer = setInterval(() => {
-      const b = blots.current.get(id)
-      if (!b || b.phase === 'fading') return
-      const next = colorIdx + 1
-      if (next >= HOLD_COLORS.length) return
-      if (Date.now() - b.born >= HOLD_COLORS[next].ms) {
-        colorIdx = next
-        b.color = HOLD_COLORS[next].color
-        haptic([12, 8, 12])
-      }
-    }, 80)
-    holdTimers.current.set(id, colorTimer)
-  }, [HOLD_COLORS])
+  }, [])
 
   const endBlot = useCallback((pointerId: number) => {
     const id = pointerToBlot.current.get(pointerId)
     if (id == null) return
     pointerToBlot.current.delete(pointerId)
-    const colorTimer = holdTimers.current.get(id)
-    if (colorTimer) { clearInterval(colorTimer); holdTimers.current.delete(id) }
     const expandTimer = expandTimers.current.get(id)
     if (expandTimer) { clearTimeout(expandTimer); expandTimers.current.delete(id) }
     const b = blots.current.get(id)
