@@ -3,6 +3,7 @@ import React, { useEffect, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from './lib/supabase/client'
 import { usePageView } from './lib/usePageView'
+import { track } from './lib/track'
 import { useStaggerReveal, useNavLogo } from './lib/animations'
 import TouchBlot from './components/TouchBlot'
 import { openEventWithFlyer } from './lib/flyerTransition'
@@ -224,6 +225,8 @@ export default function HomeClient({ initialEvents }: { initialEvents: HomeEvent
   // Events arrive from the server with the page — nothing to wait for
   const [events] = useState<HomeEvent[]>(() => orderEvents(initialEvents))
   usePageView('/')
+  // Funnel: a visit to the main page (also records where the visit came from)
+  useEffect(() => { track('home_view') }, [])
   const [tiltOn, setTiltOn] = useState(false)
   const gridRef = useStaggerReveal<HTMLDivElement>({ selector: '.card', stagger: 0.07, trigger: 'mount', deps: [] })
   const logoRef = useNavLogo<HTMLButtonElement>()

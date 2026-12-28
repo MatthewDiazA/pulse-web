@@ -2,10 +2,11 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '../lib/supabase/client'
+import { authFetch } from '../lib/authFetch'
 
 const ADMIN_EMAIL = 'mad2288@columbia.edu'
 
-type Tab = 'overview' | 'blast' | 'events' | 'users' | 'orders' | 'views' | 'conversion'
+type Tab = 'live' | 'overview' | 'blast' | 'events' | 'users' | 'orders' | 'views' | 'conversion'
 
 // ── Auth guard ────────────────────────────────────────────────────────────────
 function useAdmin() {
@@ -950,6 +951,299 @@ function ConversionTab() {
   )
 }
 
+// ── Live tab (command center) ─────────────────────────────────────────────────
+// Everything at a glance: who's on the site, the buying funnel step by step, where buyers
+// come from, phone vs computer, sales over time, show health, checkout errors, activity.
+// Refreshes every 30 seconds.
+const STATUS = {
+  good: { color: '#4ade80', icon: '✓' },
+  warning: { color: '#fbbf24', icon: '▲' },
+  critical: { color: '#f87171', icon: '●' },
+} as const
+
+const money0 = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: n % 1 ? 2 : 0, minimumFractionDigits: n % 1 ? 2 : 0 })}`
+const pct = (a: number, b: number) => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : '—')
+const ago = (iso: string) => {
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
+}
+
+function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+  return (
+    <section style={{ marginBottom: '34px' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: '12px' }}>
+        <div style={{ ...labelStyle, marginBottom: 0 }}>{title}</div>
+        {sub && <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.25)' }}>{sub}</div>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+// One-series column chart with a hover/tap readout (no second axis — revenue and visitors get their own charts)
+function Columns({ data, value, format, name }: { data: { label: string }[]; value: (i: number) => number; format: (n: number) => string; name: string }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const vals = data.map((_, i) => value(i))
+  const max = Math.max(1, ...vals)
+  const total = vals.reduce((s, v) => s + v, 0)
+  const shown = hover ?? null
+  return (
+    <div style={{ background: 'rgba(255,255,255,0.02)', border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '14px 14px 10px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '10px', minHeight: '20px' }}>
+        <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.55)', fontWeight: 600 }}>{name}</span>
+        <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.75)' }}>
+          {shown !== null ? <>{data[shown].label} · <b style={{ color: '#fff' }}>{format(vals[shown])}</b></> : <>total <b style={{ color: '#fff' }}>{format(total)}</b></>}
+        </span>
+      </div>
+      <div role="img" aria-label={`${name}: ${data.map((d, i) => `${d.label} ${format(vals[i])}`).join(', ')}`}
+        style={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: '110px', borderBottom: '1px solid rgba(255,255,255,0.12)' }}
+        onMouseLeave={() => setHover(null)}>
+        {vals.map((v, i) => (
+          <div key={i} title={`${data[i].label}: ${format(v)}`}
+            onMouseEnter={() => setHover(i)} onTouchStart={() => setHover(i)}
+            style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'flex-end', cursor: 'default' }}>
+            <div style={{ width: '100%', height: v > 0 ? `${Math.max(3, (v / max) * 100)}%` : '0', background: hover === i ? '#ffc870' : '#ffaa33', opacity: hover === null || hover === i ? 1 : 0.45, borderRadius: '3px 3px 0 0', transition: 'opacity 0.15s' }}/>
+          </div>
+        ))}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'rgba(255,255,255,0.3)', marginTop: '6px' }}>
+        <span>{data[0]?.label}</span>
+        {data.length > 2 && <span>{data[Math.floor(data.length / 2)]?.label}</span>}
+        <span>{data[data.length - 1]?.label}</span>
+      </div>
+    </div>
+  )
+}
+
+function Table({ head, rows }: { head: string[]; rows: (string | number | React.ReactNode)[][] }) {
+  return (
+    <div style={{ overflowX: 'auto', border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', minWidth: '460px' }}>
+        <thead>
+          <tr>{head.map((h, i) => <th key={h} style={{ textAlign: i === 0 ? 'left' : 'right', padding: '10px 12px', fontSize: '9px', letterSpacing: '1.5px', textTransform: 'uppercase', color: 'rgba(255,255,255,0.3)', fontWeight: 700, borderBottom: '0.5px solid rgba(255,255,255,0.07)' }}>{h}</th>)}</tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i} style={{ borderBottom: i < rows.length - 1 ? '0.5px solid rgba(255,255,255,0.05)' : 'none' }}>
+              {r.map((c, j) => <td key={j} style={{ textAlign: j === 0 ? 'left' : 'right', padding: '10px 12px', color: j === 0 ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.6)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+const STEP_TEXT: Record<string, string> = {
+  paid: 'bought tickets', event_view: 'opened', saw_tickets: 'saw tickets for', buy_tap: 'tapped Tickets on',
+  checkout_open: 'reached Stripe for', checkout_error: 'hit a checkout error on', abandoned: 'left Stripe without paying for',
+}
+
+function LiveTab() {
+  const [period, setPeriod] = useState<'1d' | '7d' | '30d'>('1d')
+  const [eventId, setEventId] = useState('')
+  const [data, setData] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [updated, setUpdated] = useState<Date | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      const res = await authFetch(`/api/admin/command-center?period=${period}${eventId ? `&event=${eventId}` : ''}`)
+      const d = await res.json()
+      if (!res.ok) { setError(d.error ?? `Error ${res.status}`); return }
+      setError(''); setData(d); setUpdated(new Date())
+    } catch { setError('Could not reach the server') }
+  }, [period, eventId])
+
+  useEffect(() => {
+    load()
+    const t = setInterval(() => { if (!document.hidden) load() }, 30000)
+    return () => clearInterval(t)
+  }, [load])
+
+  const pill = (active: boolean): React.CSSProperties => ({
+    padding: '7px 14px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontFamily: "'Syne',sans-serif", fontSize: '12px',
+    background: active ? 'rgba(255,255,255,0.1)' : 'rgba(255,255,255,0.03)', color: active ? '#fff' : 'rgba(255,255,255,0.4)', fontWeight: active ? 700 : 400,
+  })
+  const periodWord = period === '1d' ? 'last 24 hours' : period === '7d' ? 'last 7 days' : 'last 30 days'
+
+  return (
+    <div>
+      {/* Filters — one row, above everything */}
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '22px' }}>
+        {([['1d', 'Today'], ['7d', '7 days'], ['30d', '30 days']] as const).map(([id, label]) => (
+          <button key={id} onClick={() => setPeriod(id)} style={pill(period === id)}>{label}</button>
+        ))}
+        <select value={eventId} onChange={e => setEventId(e.target.value)} style={{ ...selectStyle, width: 'auto', flex: '1 1 180px', padding: '7px 12px', fontSize: '12px' }}>
+          <option value="">All events</option>
+          {(data?.events ?? []).map((e: any) => <option key={e.id} value={e.id}>{e.title}</option>)}
+        </select>
+        <button onClick={load} style={{ ...ghostBtn, fontSize: '12px' }}>Refresh</button>
+      </div>
+
+      {error && (
+        <div style={{ padding: '14px 16px', border: `0.5px solid ${STATUS.critical.color}55`, borderRadius: '10px', fontSize: '13px', color: STATUS.critical.color, marginBottom: '20px' }}>
+          {STATUS.critical.icon} {error}
+        </div>
+      )}
+      {!data && !error && <div style={{ color: 'rgba(255,255,255,0.2)', fontSize: '13px' }}>Loading...</div>}
+
+      {data && (
+        <>
+          {/* Live strip */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '12px 16px', background: 'rgba(255,255,255,0.03)', border: '0.5px solid rgba(255,255,255,0.08)', borderRadius: '12px', marginBottom: '16px' }}>
+            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: data.live.now > 0 ? STATUS.good.color : 'rgba(255,255,255,0.2)', boxShadow: data.live.now > 0 ? `0 0 10px ${STATUS.good.color}` : 'none' }}/>
+            <span style={{ fontSize: '13px', color: '#fff', fontWeight: 700 }}>{data.live.now} on the site now</span>
+            {data.live.where.map((w: any) => (
+              <span key={w.where} style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', border: '0.5px solid rgba(255,255,255,0.12)', borderRadius: '100px', padding: '3px 10px' }}>{w.where} · {w.count}</span>
+            ))}
+            <span style={{ marginLeft: 'auto', fontSize: '10px', color: 'rgba(255,255,255,0.25)' }}>{updated ? `updated ${updated.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · every 30s` : ''}</span>
+          </div>
+
+          {/* Headline numbers */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '10px', marginBottom: '34px' }}>
+            <Stat label="Revenue" value={money0(data.totals.revenue)} sub={periodWord} accent/>
+            <Stat label="Tickets" value={data.totals.tickets} sub={`${data.totals.orders} orders`}/>
+            <Stat label="Visitors" value={data.totals.visitors} sub="unique"/>
+            <Stat label="Conversion" value={data.totals.conversion === null ? '—' : `${data.totals.conversion}%`} sub="event viewers who paid"/>
+            <div style={{ background: 'rgba(255,255,255,0.03)', border: `0.5px solid ${data.totals.errors > 0 ? STATUS.critical.color + '66' : 'rgba(255,255,255,0.07)'}`, borderRadius: '14px', padding: '20px 22px' }}>
+              <div style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase', color: 'rgba(255,255,255,0.3)', marginBottom: '10px' }}>Checkout errors</div>
+              <div style={{ fontFamily: "'Barlow Condensed',sans-serif", fontSize: '36px', fontWeight: 900, color: '#fff', lineHeight: 1 }}>{data.totals.errors}</div>
+              <div style={{ fontSize: '11px', marginTop: '4px', color: data.totals.errors > 0 ? STATUS.critical.color : STATUS.good.color }}>
+                {data.totals.errors > 0 ? `${STATUS.critical.icon} needs a look` : `${STATUS.good.icon} all clear`}
+              </div>
+            </div>
+          </div>
+
+          {/* Funnel */}
+          <Section title="Buying funnel" sub={`unique visitors · ${periodWord}`}>
+            <div style={{ border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '6px 14px' }}>
+              {data.funnel.map((s: any, i: number) => {
+                const top = data.funnel[0].count
+                const prev = i > 0 ? data.funnel[i - 1].count : null
+                const lost = prev !== null ? Math.max(0, prev - s.count) : 0
+                return (
+                  <div key={s.key} style={{ padding: '10px 0', borderBottom: i < data.funnel.length - 1 ? '0.5px solid rgba(255,255,255,0.05)' : 'none' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px', marginBottom: '6px' }}>
+                      <span style={{ fontSize: '13px', color: 'rgba(255,255,255,0.8)' }}>{s.label}</span>
+                      <span style={{ fontSize: '12px', color: 'rgba(255,255,255,0.45)', fontVariantNumeric: 'tabular-nums' }}>
+                        {prev !== null && <span style={{ marginRight: '10px' }}>{pct(s.count, prev)} of previous{lost > 0 ? ` · ${lost} dropped` : ''}</span>}
+                        <b style={{ color: '#fff', fontSize: '15px' }}>{s.count}</b>
+                      </span>
+                    </div>
+                    <div style={{ height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '3px', overflow: 'hidden' }}>
+                      <div style={{ height: '100%', width: top > 0 ? `${Math.max(s.count > 0 ? 1 : 0, (s.count / top) * 100)}%` : '0', background: '#ffaa33', borderRadius: '3px' }}/>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            {data.totals.abandoned > 0 && (
+              <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.35)', marginTop: '8px' }}>{data.totals.abandoned} Stripe checkout{data.totals.abandoned === 1 ? '' : 's'} expired without payment.</div>
+            )}
+          </Section>
+
+          {/* Over time — two charts, never two axes */}
+          <Section title="Over time" sub={period === '1d' ? 'by hour, Texas time' : 'by day, Texas time'}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+              <Columns name="Revenue" data={data.series} value={i => data.series[i].revenue} format={money0}/>
+              <Columns name="Visitors" data={data.series} value={i => data.series[i].visitors} format={n => n.toLocaleString()}/>
+            </div>
+          </Section>
+
+          {/* Shows */}
+          <Section title="Shows" sub={`funnel counts · ${periodWord}`}>
+            {data.eventHealth.length === 0 ? (
+              <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.3)' }}>No upcoming shows.</div>
+            ) : data.eventHealth.map((e: any) => (
+              <div key={e.id} style={{ padding: '14px 16px', border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'baseline', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: '#fff', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.title}</div>
+                  <div style={{ fontSize: '11px', color: 'rgba(255,255,255,0.35)', flexShrink: 0 }}>{e.starts_at ? new Date(e.starts_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : 'TBA'}</div>
+                </div>
+                <div style={{ height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '3px', overflow: 'hidden', marginBottom: '8px' }}>
+                  <div style={{ height: '100%', width: e.capacity > 0 ? `${Math.min(100, (e.sold / e.capacity) * 100)}%` : '0', background: '#ffaa33', borderRadius: '3px' }}/>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontSize: '11px', color: 'rgba(255,255,255,0.5)', fontVariantNumeric: 'tabular-nums' }}>
+                  <span><b style={{ color: '#fff' }}>{e.sold}</b>/{e.capacity || '—'} sold</span>
+                  <span><b style={{ color: '#fff' }}>{e.last24h}</b> in last 24h</span>
+                  <span>{e.views} viewed → {e.taps} tapped → {e.reached} at Stripe → {e.paid} paid</span>
+                  <span>{money0(e.revenue)}</span>
+                </div>
+                {e.flags.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+                    {e.flags.map((f: any) => (
+                      <span key={f.text} style={{ fontSize: '11px', color: (STATUS as any)[f.level].color, border: `0.5px solid ${(STATUS as any)[f.level].color}55`, borderRadius: '100px', padding: '3px 10px' }}>
+                        {(STATUS as any)[f.level].icon} {f.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </Section>
+
+          {/* Sources & devices */}
+          <Section title="Where visitors come from" sub="set links with ?utm_source=name to label them">
+            {data.sources.length === 0 ? <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.3)' }}>No visits tracked yet.</div> : (
+              <Table head={['Source', 'Visitors', 'Tapped', 'Paid', 'Revenue', 'Conv.']}
+                rows={data.sources.map((s: any) => [s.name, s.visitors, s.taps, s.paid, money0(s.revenue), pct(s.paid, s.visitors)])}/>
+            )}
+          </Section>
+          <Section title="Phone vs computer">
+            {data.devices.length === 0 ? <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.3)' }}>No visits tracked yet.</div> : (
+              <Table head={['Device', 'Visitors', 'Tapped', 'Paid', 'Revenue', 'Conv.']}
+                rows={data.devices.map((s: any) => [s.name === 'mobile' ? 'Phone' : s.name === 'desktop' ? 'Computer' : s.name, s.visitors, s.taps, s.paid, money0(s.revenue), pct(s.paid, s.visitors)])}/>
+            )}
+          </Section>
+
+          {/* Errors */}
+          <Section title="Checkout errors" sub={periodWord}>
+            {data.errors.length === 0 ? (
+              <div style={{ fontSize: '13px', color: STATUS.good.color }}>{STATUS.good.icon} No checkout errors.</div>
+            ) : data.errors.map((e: any, i: number) => (
+              <div key={i} style={{ display: 'flex', gap: '12px', padding: '10px 14px', border: `0.5px solid ${STATUS.critical.color}33`, borderRadius: '10px', marginBottom: '6px', fontSize: '12px' }}>
+                <span style={{ color: STATUS.critical.color, flexShrink: 0 }}>{STATUS.critical.icon}</span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ color: '#fff' }}>{e.detail || 'Unknown error'}</div>
+                  <div style={{ color: 'rgba(255,255,255,0.35)', marginTop: '2px' }}>{[e.event, e.device === 'mobile' ? 'phone' : e.device === 'desktop' ? 'computer' : null, e.source].filter(Boolean).join(' · ')}</div>
+                </div>
+                <span style={{ color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{ago(e.at)}</span>
+              </div>
+            ))}
+          </Section>
+
+          {/* Activity */}
+          <Section title="Recent activity">
+            {data.activity.length === 0 ? <div style={{ fontSize: '13px', color: 'rgba(255,255,255,0.3)' }}>Nothing yet.</div> : (
+              <div style={{ border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '4px 14px' }}>
+                {data.activity.map((a: any, i: number) => {
+                  const who = a.step === 'paid' ? (a.detail ?? 'Someone') : `Someone${a.source && a.source !== 'direct' ? ` from ${a.source}` : ''}`
+                  const tone = a.step === 'paid' ? STATUS.good.color : a.step === 'checkout_error' ? STATUS.critical.color : 'rgba(255,255,255,0.35)'
+                  return (
+                    <div key={i} style={{ display: 'flex', gap: '10px', alignItems: 'baseline', padding: '9px 0', borderBottom: i < data.activity.length - 1 ? '0.5px solid rgba(255,255,255,0.05)' : 'none', fontSize: '12px' }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: tone, flexShrink: 0, transform: 'translateY(-1px)' }}/>
+                      <span style={{ flex: 1, minWidth: 0, color: 'rgba(255,255,255,0.7)' }}>
+                        <b style={{ color: '#fff', fontWeight: 600 }}>{who}</b> {STEP_TEXT[a.step] ?? a.step} {a.event ?? 'an event'}
+                        {a.step === 'paid' && a.amount ? <b style={{ color: '#fff' }}> · {money0(a.amount)}</b> : null}
+                        {a.step === 'checkout_error' && a.detail ? <span style={{ color: STATUS.critical.color }}> · {a.detail}</span> : null}
+                      </span>
+                      <span style={{ color: 'rgba(255,255,255,0.3)', flexShrink: 0 }}>{ago(a.at)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </Section>
+        </>
+      )}
+    </div>
+  )
+}
+
 // ── Shared styles ─────────────────────────────────────────────────────────────
 const labelStyle: React.CSSProperties = { fontSize: '10px', fontWeight: 700, letterSpacing: '2px', textTransform: 'uppercase', color: 'rgba(255,255,255,0.3)', marginBottom: '8px', display: 'block' }
 const selectStyle: React.CSSProperties = { width: '100%', background: 'rgba(255,255,255,0.04)', border: '0.5px solid rgba(255,255,255,0.1)', borderRadius: '10px', padding: '11px 14px', color: '#f0f0f0', fontSize: '13px', fontFamily: "'Syne',sans-serif", outline: 'none', appearance: 'none' as const }
@@ -957,6 +1251,7 @@ const primaryBtn: React.CSSProperties = { width: '100%', background: '#ffaa33', 
 const ghostBtn: React.CSSProperties = { background: 'rgba(255,255,255,0.05)', border: '0.5px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '6px 12px', color: 'rgba(255,255,255,0.5)', fontSize: '13px', fontFamily: "'Syne',sans-serif", cursor: 'pointer' }
 
 const TABS: { id: Tab; label: string }[] = [
+  { id: 'live', label: 'Live' },
   { id: 'overview', label: 'Overview' },
   { id: 'blast', label: 'QR Blast' },
   { id: 'events', label: 'Events' },
@@ -970,7 +1265,7 @@ const TABS: { id: Tab; label: string }[] = [
 export default function AdminPage() {
   const router = useRouter()
   const { user, ready } = useAdmin()
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>('live')
 
   if (!ready) return (
     <div style={{ background: '#000', minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1016,13 +1311,13 @@ export default function AdminPage() {
         </div>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', gap: '4px', marginBottom: '28px', background: 'rgba(255,255,255,0.03)', border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '4px' }}>
+        <div style={{ display: 'flex', gap: '4px', marginBottom: '28px', background: 'rgba(255,255,255,0.03)', border: '0.5px solid rgba(255,255,255,0.07)', borderRadius: '12px', padding: '4px', overflowX: 'auto' }}>
           {TABS.map(t => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
               style={{
-                flex: 1, padding: '9px 8px', border: 'none', borderRadius: '8px', cursor: 'pointer',
+                flex: '1 0 auto', padding: '9px 12px', whiteSpace: 'nowrap', border: 'none', borderRadius: '8px', cursor: 'pointer',
                 fontFamily: "'Syne',sans-serif", fontSize: '12px', fontWeight: tab === t.id ? 700 : 400,
                 background: tab === t.id ? 'rgba(255,255,255,0.08)' : 'transparent',
                 color: tab === t.id ? '#fff' : 'rgba(255,255,255,0.35)',
@@ -1035,6 +1330,7 @@ export default function AdminPage() {
         </div>
 
         {/* Tab content */}
+        {tab === 'live'     && <LiveTab/>}
         {tab === 'overview' && <OverviewTab/>}
         {tab === 'blast'    && <BlastTab/>}
         {tab === 'events'   && <EventsTab/>}

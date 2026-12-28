@@ -5,6 +5,7 @@ import TouchBlot from '../../components/TouchBlot'
 import { useRouter, useParams } from 'next/navigation'
 import { createClient } from '../../lib/supabase/client'
 import { usePageView } from '../../lib/usePageView'
+import { track, visitorId, visitSource } from '../../lib/track'
 import FlipCounter from '../../components/FlipCounter'
 import { loadFlyer, NEUTRAL_PALETTE, type FlyerPalette, type FlyerInfo } from '../../lib/flyerColor'
 import { authFetch } from '../../lib/authFetch'
@@ -348,20 +349,42 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
       return
     }
     setBuyingTier(tier.id)
+    // Funnel tracking for the admin Live tab (hosts/admins are left out so they don't skew it)
+    const amount = discounted(safePrice(tier.price), promo) * qty
+    const step = (s: 'buy_tap' | 'checkout_open' | 'checkout_error', detail?: string) => {
+      if (trackable) track(s, { eventId, tierId: tier.id, amount, detail })
+    }
+    step('buy_tap')
     try {
-      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tierId: tier.id, eventId: event?.id, quantity: qty, ...(user ? { userId: user.id } : {}), ...(promo ? { promoCode: promo.code } : {}) }) })
+      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tierId: tier.id, eventId: event?.id, quantity: qty, ...(user ? { userId: user.id } : {}), ...(promo ? { promoCode: promo.code } : {}), vid: visitorId(), source: visitSource() }) })
       const data = await res.json()
       // Stay in the "checkout" state while the browser leaves for Stripe, instead of snapping back
-      if (data.url) { window.location.href = data.url; return }
+      if (data.url) { step('checkout_open'); window.location.href = data.url; return }
+      step('checkout_error', data.error ?? `HTTP ${res.status}`)
       setBuyingTier(null)
       alert(data.error ?? 'Something went wrong')
-    } catch { setBuyingTier(null); alert('Failed to start checkout. Please try again.') }
+    } catch { step('checkout_error', 'network / no response'); setBuyingTier(null); alert('Failed to start checkout. Please try again.') }
   }
 
   const isHostOrAdmin = isAdmin || currentUser?.id === event?.host_id || currentUser?.email === 'mad2288@columbia.edu'
   // Only record a view once auth has resolved and we've confirmed it's a real visitor
   const trackable = authReady && !loading && !isHostOrAdmin
   usePageView(`/events/${eventId}`, eventId, trackable)
+
+  // Funnel: viewed the event, then actually scrolled the ticket box into view
+  const trackedView = useRef(false)
+  useEffect(() => {
+    if (!trackable || trackedView.current) return
+    trackedView.current = true
+    track('event_view', { eventId })
+    const box = document.getElementById('tickets')
+    if (!box || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { track('saw_tickets', { eventId }); io.disconnect() }
+    }, { threshold: 0.4 })
+    io.observe(box)
+    return () => io.disconnect()
+  }, [trackable, eventId])
 
   // Each tap mints a fresh single-use link; whoever claims it gets glCount tickets
   const generateGuestLink = async () => {

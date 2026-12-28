@@ -188,6 +188,9 @@ export async function POST(request: Request) {
         ...(buyerName ? { buyer_name: buyerName } : {}),
         // The webhook records the use and the discount on the order
         ...(promo ? { promo_id: promo.id, promo_code: promo.code, discount_each: String(discountEach) } : {}),
+        // Anonymous visitor id + where the visit came from, so the admin Live tab can tie the sale to its source
+        ...(typeof body.vid === 'string' && body.vid ? { vid: body.vid.slice(0, 64) } : {}),
+        ...(typeof body.source === 'string' && body.source ? { src: body.source.slice(0, 40) } : {}),
       },
     })
 

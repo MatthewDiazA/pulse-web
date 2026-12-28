@@ -37,6 +37,19 @@ export async function POST(request: Request) {
     await handleCheckoutComplete(session)
   }
 
+  // Someone opened Stripe checkout but never paid (Stripe sends this when the session times out).
+  // Only arrives if "checkout.session.expired" is turned on for this webhook in the Stripe dashboard.
+  if (event.type === 'checkout.session.expired') {
+    const session = event.data.object as Stripe.Checkout.Session
+    const m = session.metadata ?? {}
+    try {
+      await supabase.from('funnel_events').insert({
+        step: 'abandoned', event_id: m.event_id ?? null, tier_id: m.tier_id ?? null,
+        visitor_id: m.vid ?? null, source: m.src ?? null, amount: (session.amount_total ?? 0) / 100,
+      })
+    } catch (e) { console.error('Funnel (abandoned) not recorded:', e) }
+  }
+
   return NextResponse.json({ received: true })
 }
 
@@ -92,6 +105,15 @@ async function handleCheckoutComplete(session: Stripe.Checkout.Session) {
     if (promo_id) {
       try { await recordPromoUse(promo_id) } catch (e) { console.error('Promo use not recorded:', e) }
     }
+
+    // Funnel: the purchase, tied to the visitor and source (admin Live tab). Never blocks the order.
+    try {
+      await supabase.from('funnel_events').insert({
+        step: 'paid', event_id, tier_id,
+        visitor_id: session.metadata?.vid ?? null, source: session.metadata?.src ?? null,
+        amount: (session.amount_total ?? 0) / 100, detail: String(qty),
+      })
+    } catch (e) { console.error('Funnel (paid) not recorded:', e) }
 
     if (buyerEmail) {
       try {
