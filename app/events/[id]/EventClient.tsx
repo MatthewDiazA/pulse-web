@@ -179,10 +179,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
   const [shared, setShared] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
   // Free tickets without an account: where to send them
-  const [guestSheet, setGuestSheet] = useState<Tier | null>(null)
-  const [guestName, setGuestName] = useState('')
-  const [guestEmail, setGuestEmail] = useState('')
-  const [guestError, setGuestError] = useState('')
 
   // Guest list link — host/admin only
   const [guestLink, setGuestLink] = useState<string | null>(null)
@@ -338,23 +334,27 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
     return () => { window.removeEventListener('resize', resize); document.removeEventListener('visibilitychange', onVis); cancelAnimationFrame(raf) }
   }, [])
 
-  // No account needed: signed-out buyers give a name + email first (free tickets are emailed
-  // right away; paid ones continue to Stripe with that email prefilled).
-  const handleBuyTicket = async (tier: Tier, guest?: { buyerName: string; buyerEmail: string }) => {
+  // No account needed and no form: signed-out buyers go straight to Stripe, which collects their
+  // name and email (the webhook reads both from session.customer_details). Stripe can't take a $0
+  // payment, so a free ticket for someone signed out goes through login and comes back here.
+  const handleBuyTicket = async (tier: Tier) => {
     const qty = selectedQty[tier.id] || 1
     // Who's signed in is already known from page load — no extra network trip before the tap responds
     // (getSession only reads the stored login, for the rare tap before that check finishes)
     const user = currentUser ?? (authReady ? null : (await createClient().auth.getSession()).data.session?.user ?? null)
-    if (!user && !guest) { setGuestError(''); setGuestSheet(tier); return }
+    if (!user && discounted(safePrice(tier.price), promo) === 0) {
+      try { sessionStorage.setItem('pulse_redirect', `/events/${eventId}`) } catch {}
+      router.push('/login')
+      return
+    }
     setBuyingTier(tier.id)
     try {
-      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tierId: tier.id, eventId: event?.id, quantity: qty, ...(user ? { userId: user.id } : guest), ...(promo ? { promoCode: promo.code } : {}) }) })
+      const res = await fetch('/api/checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tierId: tier.id, eventId: event?.id, quantity: qty, ...(user ? { userId: user.id } : {}), ...(promo ? { promoCode: promo.code } : {}) }) })
       const data = await res.json()
       // Stay in the "checkout" state while the browser leaves for Stripe, instead of snapping back
       if (data.url) { window.location.href = data.url; return }
       setBuyingTier(null)
-      if (guest) setGuestError(data.error ?? 'Something went wrong')
-      else alert(data.error ?? 'Something went wrong')
+      alert(data.error ?? 'Something went wrong')
     } catch { setBuyingTier(null); alert('Failed to start checkout. Please try again.') }
   }
 
@@ -617,7 +617,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
         .gl-copy-btn.copied{background:#5ec888;}
         .gl-close-btn{width:100%;padding:12px;background:transparent;border:0.5px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.4);font-size:12px;font-family:'Syne',sans-serif;cursor:pointer;margin-top:4px;border-radius:12px;}
         .gm-search{width:100%;background:rgba(255,255,255,0.04);border:0.5px solid rgba(255,255,255,0.1);padding:10px 12px;font-size:13px;color:#fff;font-family:'Syne',sans-serif;outline:none;margin-bottom:12px;border-radius:12px;}
-        .guest-in{font-size:16px;padding:13px 12px;border-radius:12px;}
         .gm-remove.confirm{border-color:rgba(255,120,120,0.6);color:#ff8a8a;}
         .host-menu{display:flex;flex-direction:column;margin-bottom:14px;border-top:1px solid rgba(255,255,255,0.08);}
         .host-menu button{display:flex;flex-direction:column;gap:3px;text-align:left;background:none;border:none;border-bottom:1px solid rgba(255,255,255,0.08);padding:14px 2px;cursor:pointer;font-family:'Syne',sans-serif;}
@@ -642,7 +641,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
         .promo-on b{color:#fff;}
         .tier-was{font-family:'Syne',sans-serif;font-size:15px;font-weight:500;color:rgba(255,255,255,0.4);margin-right:8px;vertical-align:middle;}
         .guest-err{font-size:12px;color:#ff8a8a;margin:-4px 0 10px;}
-        .guest-go{width:100%;margin-bottom:4px;}
         .gm-search::placeholder{color:rgba(255,255,255,0.25);}
         .gm-list{max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-bottom:14px;}
         .gm-row{display:flex;align-items:center;gap:11px;padding:9px 11px;border:0.5px solid rgba(255,255,255,0.07);border-radius:12px;}
@@ -979,32 +977,6 @@ export default function EventDetail({ initialEvent }: { initialEvent: EventData 
 
         </div>
       </main>
-
-      {guestSheet && (
-        <div className="gl-backdrop" onClick={() => setGuestSheet(null)}>
-          <form className="gl-sheet" onClick={e => e.stopPropagation()} noValidate onSubmit={e => {
-            e.preventDefault()
-            if (!guestName.trim()) { setGuestError('Add your name so the door can find you.'); return }
-            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(guestEmail.trim())) { setGuestError('Enter a valid email — your tickets go there.'); return }
-            handleBuyTicket(guestSheet, { buyerName: guestName.trim(), buyerEmail: guestEmail.trim() })
-          }}>
-            <div className="gl-drag"/>
-            <div className="gl-sheet-title">Where should we send them?</div>
-            <p className="gl-sheet-desc">No account needed — your tickets go straight to your inbox{discounted(safePrice(guestSheet.price), promo) > 0 ? ' after payment' : ''}.</p>
-            <input className="gm-search guest-in" placeholder="Full name" autoComplete="name" value={guestName} onChange={e => setGuestName(e.target.value)}/>
-            <input className="gm-search guest-in" type="email" inputMode="email" placeholder="Email" autoComplete="email" value={guestEmail} onChange={e => setGuestEmail(e.target.value)}/>
-            {guestError && <p className="guest-err">{guestError}</p>}
-            <button type="submit" className="buy-btn guest-go" disabled={buyingTier === guestSheet.id}>
-              {buyingTier === guestSheet.id
-                ? (discounted(safePrice(guestSheet.price), promo) > 0 ? 'Opening checkout…' : 'Sending…')
-                : discounted(safePrice(guestSheet.price), promo) > 0
-                  ? `Continue to payment · ${money(discounted(safePrice(guestSheet.price), promo) * (selectedQty[guestSheet.id] || 1))}`
-                  : `Get ${(selectedQty[guestSheet.id] || 1) > 1 ? `${selectedQty[guestSheet.id]} tickets` : 'ticket'}`}
-            </button>
-            <button type="button" className="gl-close-btn" onClick={() => { try { sessionStorage.setItem('pulse_redirect', `/events/${eventId}`) } catch {}; router.push('/login') }}>Have an account? Sign in</button>
-          </form>
-        </div>
-      )}
 
       {linkSheetOpen && (
         <div className="gl-backdrop" onClick={() => setLinkSheetOpen(false)}>
