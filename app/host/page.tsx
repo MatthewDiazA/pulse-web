@@ -91,7 +91,7 @@ export default function HostDashboard() {
     if (events.length === 0) return
     // Fetch view counts for all events
     Promise.all(events.map(e =>
-      fetch(`/api/pageview?event_id=${e.id}&period=30d`)
+      authFetch(`/api/pageview?event_id=${e.id}&period=30d`)
         .then(r => r.json())
         .then(d => ({ id: e.id, total: d.total ?? 0 }))
         .catch(() => ({ id: e.id, total: 0 }))

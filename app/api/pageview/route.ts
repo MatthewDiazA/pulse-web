@@ -1,6 +1,7 @@
 // app/api/pageview/route.ts
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { requireAdmin, requireEventHost } from '../../lib/hostAuth'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -26,11 +27,14 @@ export async function POST(request: Request) {
   }
 }
 
-// GET — fetch view counts (for admin/host dashboard)
+// GET — fetch view counts (for admin/host dashboard).
+// One event's counts: that event's host or an admin. Site-wide counts: admins only.
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url)
     const event_id = searchParams.get('event_id')
+    const allowed = event_id ? await requireEventHost(request, event_id) : await requireAdmin(request)
+    if (!allowed) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
     const period = searchParams.get('period') || '30d'
 
     const daysAgo = period === '7d' ? 7 : period === '24h' ? 1 : 30

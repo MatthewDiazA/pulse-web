@@ -3,6 +3,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
+import { requireAdmin } from '../../../lib/hostAuth'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -10,7 +11,9 @@ const supabase = createClient(
 )
 const resend = new Resend(process.env.RESEND_API_KEY)
 
+// Admin only: this returns every buyer's name, email and ticket QR code for an event
 export async function GET(request: Request) {
+  if (!(await requireAdmin(request))) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   const { searchParams } = new URL(request.url)
   const eventId = searchParams.get('eventId')
   if (!eventId) return NextResponse.json({ error: 'Missing eventId' }, { status: 400 })
@@ -50,11 +53,14 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!(await requireAdmin(request))) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   const { eventId } = await request.json()
   if (!eventId) return NextResponse.json({ error: 'Missing eventId' }, { status: 400 })
 
+  // The routes called below are admin-only too, so pass the caller's login along
+  const auth = { authorization: request.headers.get('authorization') ?? '' }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://pulsetx.vercel.app'
-  const res = await fetch(`${appUrl}/api/admin/blast-tickets?eventId=${eventId}`)
+  const res = await fetch(`${appUrl}/api/admin/blast-tickets?eventId=${eventId}`, { headers: auth })
   const { tickets } = await res.json()
 
   const results: { email: string; status: 'sent' | 'failed' }[] = []
@@ -73,7 +79,7 @@ export async function POST(request: Request) {
     try {
       await fetch(`${appUrl}/api/email`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...auth },
         body: JSON.stringify({
           to: email,
           event_title: first.event_title,

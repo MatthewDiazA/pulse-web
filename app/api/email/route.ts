@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server'
 import { Resend } from 'resend'
 import { buildTicketEmail } from '../../lib/ticketEmail'
+import { requireAdmin } from '../../lib/hostAuth'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
+// Admin only: sends email from tickets@pulsetickets.vip to any address (custom HTML included),
+// so left open it could be used to send phishing that looks like it came from Pulse
 export async function POST(request: Request) {
+  if (!(await requireAdmin(request))) return NextResponse.json({ error: 'Not allowed' }, { status: 403 })
   try {
     const body = await request.json()
     const { to, event_title, event_date, venue, tier_name, qr_code, buyer_name, custom_html, subject, tickets: multiTickets } = body

@@ -92,7 +92,7 @@ function BlastTab() {
     setSelectedEvent(eventId); setTickets([]); setResults([]); setSelected(new Set())
     if (!eventId) return
     setLoadingTickets(true)
-    const res = await fetch(`/api/admin/blast-tickets?eventId=${eventId}`)
+    const res = await authFetch(`/api/admin/blast-tickets?eventId=${eventId}`)
     const { tickets: enriched } = await res.json()
     // Deduplicate by email
     const seen = new Set<string>()
@@ -123,7 +123,7 @@ function BlastTab() {
     setSending(true); setResults([])
     const newResults: { email: string; status: 'sent' | 'failed' }[] = []
 
-    const { tickets: allTickets } = await (await fetch(`/api/admin/blast-tickets?eventId=${selectedEvent}`)).json()
+    const { tickets: allTickets } = await (await authFetch(`/api/admin/blast-tickets?eventId=${selectedEvent}`)).json()
 
     // Group by email, only process selected
     const grouped: Record<string, any[]> = {}
@@ -136,7 +136,7 @@ function BlastTab() {
     for (const [email, buyerTickets] of Object.entries(grouped)) {
       const first = buyerTickets[0]
       try {
-        const r = await fetch('/api/email', {
+        const r = await authFetch('/api/email', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -245,7 +245,7 @@ function EventTicketStats({ eventId }: { eventId: string }) {
         .eq('event_id', eventId)
 
       // Use the blast-tickets route which has auth.users fallback
-      const res = await fetch(`/api/admin/blast-tickets?eventId=${eventId}`)
+      const res = await authFetch(`/api/admin/blast-tickets?eventId=${eventId}`)
       const { tickets: enriched } = await res.json()
 
       // Also get check-in status.
@@ -549,7 +549,7 @@ function UsersTab() {
     <div style="margin-top:40px;padding-top:20px;border-top:1px solid rgba(255,255,255,0.08);font-size:11px;color:rgba(255,255,255,0.2);letter-spacing:1px;">pulsetickets.vip</div>
   </div></body></html>`
 
-      const res = await fetch('/api/email', {
+      const res = await authFetch('/api/email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -768,7 +768,7 @@ function ViewsTab() {
 
   useEffect(() => {
     setLoading(true)
-    fetch(`/api/pageview?period=${period}`)
+    authFetch(`/api/pageview?period=${period}`)
       .then(r => r.json())
       .then(d => { setData(d); setLoading(false) })
       .catch(() => setLoading(false))
@@ -875,7 +875,7 @@ function ConversionTab() {
       const withViews = await Promise.all(evs.map(async (e: any) => {
         let views = 0
         try {
-          const d = await (await fetch(`/api/pageview?event_id=${e.id}&period=30d`)).json()
+          const d = await (await authFetch(`/api/pageview?event_id=${e.id}&period=30d`)).json()
           views = d.total ?? 0
         } catch {}
         return {

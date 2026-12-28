@@ -13,6 +13,15 @@ export async function requestUser(request: Request) {
   return user ?? null
 }
 
+/** The signed-in user if they're the owner or in the admins table, else null. */
+export async function requireAdmin(request: Request) {
+  const user = await requestUser(request)
+  if (!user) return null
+  if (user.email === OWNER_EMAIL) return user
+  const { data: isAdmin } = await admin.from('admins').select('user_id').eq('user_id', user.id).maybeSingle()
+  return isAdmin ? user : null
+}
+
 /** The signed-in user if they host this event (or are an admin), else null. */
 export async function requireEventHost(request: Request, eventId: string | null | undefined) {
   if (!eventId) return null
